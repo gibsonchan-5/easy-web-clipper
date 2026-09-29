@@ -168,3 +168,63 @@ body.ewc-resizing-e, body.ewc-resizing-w, body.ewc-resizing-e *, body.ewc-resizi
 .easy-web-clipper-modal {
   padding: 0;
 }
+
+/* ---------- 移动端（Platform.isMobile 时由 JS 挂 ewc-mobile）----------
+   居中全宽卡片：不做浮动窗口，交还 Obsidian 默认居中布局；
+   触摸目标 ≥ 44px，全部规则限定 .ewc-mobile，桌面端零影响。 */
+
+.ewc-modal.ewc-mobile {
+  position: relative !important;
+  left: auto !important;
+  top: auto !important;
+  width: min(480px, calc(100vw - 32px)) !important;
+  max-width: none !important;
+  max-height: none !important;
+  height: auto !important;
+  margin: 0 auto !important;
+  border-radius: 14px;
+}
+
+.ewc-modal.ewc-mobile .ewc-modal-header {
+  padding: 14px 18px;
+  font-size: 15px;
+  cursor: default;
+  touch-action: auto;
+  border-radius: 14px 14px 0 0;
+}
+
+.ewc-modal.ewc-mobile > .ewc-modal-content {
+  padding: 18px;
+}
+
+.ewc-modal.ewc-mobile .ewc-input {
+  padding: 12px 14px;
+  font-size: 16px; /* ≥16px，避免 Android/iOS 聚焦时缩放 */
+  border-radius: 8px;
+  margin-bottom: 22px;
+}
+
+.ewc-modal.ewc-mobile .ewc-label {
+  font-size: 12px;
+}
+
+.ewc-modal.ewc-mobile .ewc-path {
+  font-size: 14px;
+}
+
+.ewc-modal.ewc-mobile .ewc-hint {
+  font-size: 12px;
+  margin-bottom: 22px;
+}
+
+.ewc-modal.ewc-mobile .ewc-actions {
+  gap: 12px;
+  margin-top: 22px;
+  padding-top: 18px;
+}
+
+.ewc-modal.ewc-mobile .ewc-btn {
+  flex: 1 1 0;
+  min-height: 44px;
+  font-size: 15px;
+}

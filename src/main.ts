@@ -1,4 +1,4 @@
-import { App, Plugin, PluginSettingTab, Setting, Notice, Modal, TFolder } from 'obsidian';
+import { App, Plugin, PluginSettingTab, Setting, Notice, Modal, Platform, TFolder } from 'obsidian';
 import {
 	WebClippersSettings, DEFAULT_SETTINGS,
 	MODAL_MIN_WIDTH, MODAL_DEFAULT_WIDTH, MODAL_VIEWPORT_MARGIN, MODAL_RECT_VERSION,
@@ -104,6 +104,17 @@ class WebClipperModal extends Modal {
 	onOpen() {
 		const { contentEl, modalEl, containerEl, titleEl } = this;
 		contentEl.empty();
+
+		// 移动端（含平板）：不走「可拖拽浮动窗口」范式，交还 Obsidian 默认的居中布局，
+		// 由 .ewc-mobile 样式提供大触摸目标的居中卡片形态；跳过拖拽 / 缩放 / 坐标恢复。
+		if (Platform.isMobile) {
+			modalEl.addClass('ewc-modal', 'ewc-mobile');
+			titleEl.addClass('ewc-modal-header');
+			titleEl.setText('网页剪藏');
+			contentEl.addClass('ewc-modal-content');
+			this.buildContent(contentEl);
+			return;
+		}
 
 		containerEl.addClass('ewc-modal-container');
 		modalEl.addClass('ewc-modal');
