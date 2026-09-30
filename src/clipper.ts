@@ -292,6 +292,27 @@ function extractWeixinArticle(doc: Document, url: string): {
     htmlEl.removeAttribute('data-lazy');
   });
 
+  // 修正微信编辑器的伪标题：新版编辑器（ProseMirror）常把视觉上是正文的导语
+  // 写成语义 <h1>，再用内联 font-size:17px 伪装成正文。微信提取器 bypass 了
+  // Readability 的 h1→h2 降级，Turndown 会按 h1 输出 `#`，比文章真实小节标题
+  // `##` 还大一级。按内联字号判断：≤18px（正文水平）还原为段落，否则降级为 h2
+  // （对齐 Readability 语义）；无内联字号时保守回落 h2。仅移动子节点、保留原
+  // 属性，不删除任何内容。
+  const BODY_LIKE_H1_PX = 18;
+  clone.querySelectorAll('h1').forEach((h1) => {
+    let maxPx = 0;
+    const candidates: Element[] = [h1, ...Array.from(h1.querySelectorAll('[style*="font-size" i]'))];
+    for (const el of candidates) {
+      const m = (el.getAttribute('style') || '').match(/font-size:\s*([\d.]+)px/i);
+      if (m) maxPx = Math.max(maxPx, parseFloat(m[1]));
+    }
+    const tag = maxPx > 0 && maxPx <= BODY_LIKE_H1_PX ? 'p' : 'h2';
+    const repl = h1.ownerDocument!.createElement(tag);
+    while (h1.firstChild) repl.appendChild(h1.firstChild);
+    for (const attr of Array.from(h1.attributes)) repl.setAttribute(attr.name, attr.value);
+    h1.replaceWith(repl);
+  });
+
   const content = clone.innerHTML;
   const textContent = clone.textContent || '';
 
