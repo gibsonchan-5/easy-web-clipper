@@ -253,7 +253,8 @@ export async function extractBilibiliArticle(
 		const subResp = await requestUrl({
 			url: subUrl,
 			method: 'GET',
-			headers: biliHeaders(sessdata),
+			// 字幕 CDN 无鉴权：不下发 SESSDATA Cookie，避免把账号凭据带给 API 返回的任意字幕主机
+			headers: biliHeaders(),
 			throw: false,
 		});
 		if (subResp.status !== 200) {

@@ -228,3 +228,55 @@ body.ewc-resizing-e, body.ewc-resizing-w, body.ewc-resizing-e *, body.ewc-resizi
   min-height: 44px;
   font-size: 15px;
 }
+
+/* ---------- 剪藏进度（is-clipping 时显示进度区、切换按钮组）----------
+   细条 + 中性主题变量，无常驻边框/强调色 */
+
+.ewc-progress {
+  display: none;
+  margin-top: 14px;
+}
+
+.ewc-modal-content.is-clipping .ewc-progress { display: block; }
+.ewc-modal-content.is-clipping .ewc-btn-cancel,
+.ewc-modal-content.is-clipping .ewc-btn-clip { display: none; }
+
+.ewc-btn-bg { display: none; }
+.ewc-modal-content.is-clipping .ewc-btn-bg { display: inline-block; }
+
+.ewc-progress-track {
+  position: relative;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--background-modifier-border);
+  overflow: hidden;
+}
+
+.ewc-progress-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 0;
+  border-radius: 2px;
+  background: var(--text-normal);
+  opacity: 0.4;
+  transition: width 0.3s ease;
+}
+
+.ewc-progress-text {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* 无法按阶段定位的长任务（本机 Chrome 渲染等）：细条左右游动的不定态提示 */
+.ewc-progress.ewc-progress-pulse .ewc-progress-fill {
+  width: 30% !important;
+  animation: ewc-progress-slide 1.2s ease-in-out infinite;
+}
+
+@keyframes ewc-progress-slide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(333%); }
+}

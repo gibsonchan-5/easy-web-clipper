@@ -26,6 +26,8 @@
 - 📋 **剪贴板感知**：自动识别剪贴板中的 URL，一键剪藏
 - ⚙️ **灵活配置**：自定义保存路径、文件名模板、Front Matter 字段
 - 🖼️ **排版保留**：尽可能保持原文结构，包括图片、表格、代码块等
+- 📊 **进度与后台**：剪藏过程显示阶段进度条，可点「后台」或直接关窗让任务在后台继续（进度显示在状态栏），完成后自动提示并打开笔记
+- 🔁 **同源覆盖更新**：同一来源链接再次剪藏时整篇覆盖旧笔记（不再生成时间戳副本，默认开启，可在设置中关闭）；不同来源仍各自保留
 
 ## 安装方法
 
@@ -132,6 +134,12 @@ npm run build
 - **Markdown 转换**：使用 [Turndown](https://github.com/mixmark-io/turndown) 及其 GFM 插件
 - **网络请求**：使用 Obsidian 的 `requestUrl` API
 
+### 隐私与网络
+
+- 插件不包含统计、遥测或远程上报；所有设置仅保存在 vault 内的插件数据文件（`.obsidian/plugins/easy-web-clipper/data.json`）中，不会上传。
+- 仅在你主动剪藏时发起网络请求：抓取你粘贴的网页、下载该页面正文中的配图到 `attachments`（下载时按来源站点附带 Referer）、访问对应平台接口（YouTube / B站 / 小红书 / 微博；桌面端的知乎与微博会调用本机 Chrome 无头模式渲染页面）。可选填写的 B站 SESSDATA 仅保存在本地，且只发送给 B站接口。
+- 开启查重覆盖时，只在你设置的保存路径内本地读取已有剪藏笔记的 `source` 字段做比对，不发送任何内容。
+
 ## 智能清洗规则
 
 插件会自动移除以下内容：
@@ -181,11 +189,11 @@ A: 可能是该页面需要 JavaScript 渲染或需要登录。目前插件只�
 A: 某些网站结构特殊，Readability 可能无法完美识别。可以手动编辑清理。
 
 **Q: 图片无法显示？**
-A: 图片保留了原始 URL，部分网站可能有防盗链。右键图片 → 复制图片 → 粘贴到笔记中可手动保存。
+A: 默认已把正文中的远程图片下载到 `EasyWebClipper/attachments`，下载时按站点带上对应的 Referer（豆瓣、微博等 CDN 防盗链因此可正常取图）。若某张图下载失败，笔记会保留原始 URL 兜底，可右键图片 → 复制图片 → 粘贴到笔记中手动保存；也可在设置中关闭「下载网页图片到本地」。
 
 ## 开发计划
 
-- [ ] 支持下载图片到本地
+- [x] 支持下载图片到本地（含 Referer 防盗链处理）
 - [ ] 支持批量剪藏（多个链接）
 - [ ] 支持自定义清洗规则（CSS 选择器）
 - [ ] 支持模板化输出（自定义 Markdown 模板）
@@ -217,6 +225,8 @@ Key features:
 - 📋 **Clipboard-aware**: Auto-detects URLs in clipboard for one-click clipping
 - ⚙️ **Flexible configuration**: Customizable save path, file name template, and Front Matter fields
 - 🖼️ **Layout preservation**: Maintains original structure including images, tables, and code blocks
+- 📊 **Progress & background**: Shows a staged progress bar while clipping; click「后台」or close the window to let the task continue in the background (progress shown in the status bar), and the note opens automatically when done
+- 🔁 **Re-clip overwrite**: Clipping the same source URL again overwrites the existing note in place instead of creating a timestamped copy (enabled by default, can be turned off in settings); different sources are still kept separately
 
 ## Installation
 
@@ -323,6 +333,12 @@ Examples:
 - **Markdown conversion**: [Turndown](https://github.com/mixmark-io/turndown) with GFM plugin
 - **Network requests**: Obsidian's built-in `requestUrl` API
 
+### Privacy & Network
+
+- No analytics, telemetry, or remote reporting. All settings are stored only in the plugin's local data file inside your vault (`.obsidian/plugins/easy-web-clipper/data.json`) and are never uploaded.
+- Network requests are made only when you actively clip: fetching the pasted page, downloading its article images into `attachments` (with the matching site Referer), and calling the platform endpoints (YouTube / Bilibili / Xiaohongshu / Weibo; on desktop, Zhihu and Weibo are rendered with a local headless Chrome). The optional Bilibili SESSDATA is stored locally and sent only to Bilibili.
+- With duplicate-overwrite enabled, existing clipped notes under your save path are read locally (front matter `source`) for comparison only; nothing is sent anywhere.
+
 ## Smart Cleaning Rules
 
 The plugin automatically removes:
@@ -372,11 +388,11 @@ A: The page may require JavaScript rendering or login. The plugin currently only
 A: Some websites have unusual structures that Readability can't perfectly identify. You can manually edit and clean up the result.
 
 **Q: Images not showing?**
-A: Images retain their original URLs. Some sites may have hotlink protection. Right-click the image → Copy Image → Paste into your note to save manually.
+A: By default the plugin downloads remote images in the article to `EasyWebClipper/attachments`, sending each site's Referer header so that hotlink-protected CDNs (e.g. Douban, Weibo) load normally. If a single image fails to download, the note keeps the original URL as a fallback, and you can right-click → Copy Image → paste it into the note manually; you can also turn off「下载网页图片到本地」in the settings.
 
 ## Roadmap
 
-- [ ] Download images locally
+- [x] Download images locally (with Referer handling for hotlink protection)
 - [ ] Batch clipping (multiple links)
 - [ ] Custom cleaning rules (CSS selectors)
 - [ ] Templated output (custom Markdown templates)

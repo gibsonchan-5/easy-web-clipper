@@ -19,6 +19,7 @@ import { isXhsUrl, extractXhsArticle, localizeXhsImages } from './xhs';
 import { isWeiboUrl, extractWeiboArticle, localizeWeiboImages } from './weibo';
 import { isYoutubeUrl, extractYoutubeArticle } from './youtube';
 import { isBilibiliUrl, extractBilibiliArticle } from './bilibili';
+import { localizeRemoteImages } from './image-localizer';
 
 /**
  * 抓取网页 HTML
@@ -50,7 +51,7 @@ export async function fetchWebPage(url: string): Promise<string> {
  * 后清洗：对 Readability / 微信提取器输出的 HTML 做二次清理
  * 去除备案号、版权声明、多余空段落、占位元素等
  */
-function cleanExtractedContent(html: string, url: string): string {
+export function cleanExtractedContent(html: string, url: string): string {
   const parser = new DOMParser();
   const doc = parser.parseFromString(html, 'text/html');
 
@@ -127,6 +128,30 @@ function cleanExtractedContent(html: string, url: string): string {
     if (w === '1' && h === '1') img.remove();
   });
 
+  // 强调标签里包着块级元素（公众号常用 <strong><p>小标题</p></strong> 做彩色标题条）时，
+  // Turndown 会把块级换行夹进 ** 中间，输出「**\n\n正文\n\n**」——星号单独成段，
+  // Obsidian 只能显示成字面量。这里把强调"下推"到最内层块的行内内容，再解包原标签，
+  // 既不丢加粗，也不留孤立星号。代码块内的强调原样保留，避免改动字面内容。
+  // 必须放在"移除过短段落"之前：否则「<strong><p>来之不易</p></strong>」这类短标题
+  // 会被短段落规则当成导航残留删掉（p 自己没有强调后代，强调是它的祖先）。
+  const BLOCK_SELECTOR =
+    'p, div, section, article, aside, header, footer, blockquote, figure, figcaption, ' +
+    'ul, ol, li, h1, h2, h3, h4, h5, h6, table, thead, tbody, tr, td, th, pre';
+  for (const el of Array.from(doc.querySelectorAll('strong, b, em, i'))) {
+    if (!el.isConnected || !el.querySelector(BLOCK_SELECTOR)) continue;
+    if (el.closest('pre, code')) continue;
+    const deepestBlocks = Array.from(el.querySelectorAll(BLOCK_SELECTOR)).filter(
+      (block) =>
+        !block.querySelector(BLOCK_SELECTOR) && (block.textContent || '').trim().length > 0
+    );
+    for (const block of deepestBlocks) {
+      const emphasis = doc.createElement(el.tagName);
+      while (block.firstChild) emphasis.appendChild(block.firstChild);
+      block.appendChild(emphasis);
+    }
+    el.replaceWith(...Array.from(el.childNodes));
+  }
+
   // 移除过短的段落（可能是导航残留）
   doc.querySelectorAll('p').forEach((p) => {
     const text = (p.textContent || '').replace(/[\s\u00a0\u3000\u200b-\u200d\ufeff]/g, '');
@@ -167,6 +192,25 @@ function cleanExtractedContent(html: string, url: string): string {
         el.replaceWith(...Array.from(el.childNodes));
         flattened = true;
       }
+    }
+  }
+
+  // 拆掉"纯包裹"的行内容器（<span>/<font> 里只有强调标签、没有自己的文字）。
+  // 公众号常见写法：<span><strong>前半</strong></span><strong>后半</strong>，
+  // 两层 strong 之间隔着一层 span，不是直接相邻兄弟，下面的合并逻辑够不着，
+  // Turndown 仍会输出「**前半****后半**」。拆掉这层空壳后交给合并逻辑处理。
+  let unwrapped = true;
+  while (unwrapped) {
+    unwrapped = false;
+    for (const el of Array.from(doc.querySelectorAll('span, font'))) {
+      if (!el.isConnected) continue;
+      const kids = Array.from(el.childNodes);
+      if (kids.some((n) => n.nodeType === 3 && (n.textContent || '').trim().length > 0)) continue;
+      const elems = kids.filter((n): n is Element => n.nodeType === 1);
+      if (elems.length === 0) continue;
+      if (!elems.every((e) => /^(strong|b|em|i)$/i.test(e.tagName))) continue;
+      el.replaceWith(...kids);
+      unwrapped = true;
     }
   }
 
@@ -230,6 +274,17 @@ function extractAuthor(doc: Document): string {
   return '';
 }
 
+/** 公众号装饰性微图的显示宽度上限（px）：头部的引导关注类装饰图普遍是 20px */
+const DECORATIVE_IMAGE_MAX_PX = 32;
+
+/** 从内联 style 里取 width 的像素值；百分比 / auto / 缺省一律返回 0（视为不确定） */
+function parseInlineWidthPx(style: string | null): number {
+  const m = (style || '').match(/(?:^|;)\s*width\s*:\s*([\d.]+)px/i);
+  if (!m) return 0;
+  const px = parseFloat(m[1]);
+  return Number.isFinite(px) ? px : 0;
+}
+
 /**
  * 微信公众号文章专用提取器
  * 微信文章结构特殊，Readability 经常提取失败
@@ -267,6 +322,15 @@ function extractWeixinArticle(doc: Document, url: string): {
 
   // 提取图片：微信图片通常用 data-src 而非 src（懒加载）
   clone.querySelectorAll('img').forEach(img => {
+    // 装饰性微图（公众号头部的引导关注图、分隔线等）：画布常是 300×300 或更宽，
+    // 内容却只有白色图形 + 透明背景，原页靠内联 background-color 染色、内联 width
+    // 缩到 20px 才看得见。Markdown 留不住内联样式，保留下来只会在白底上变成一块
+    // 300px 的空白大白块（用户反馈「图片不显示」），直接丢弃。
+    const inlineWidth = parseInlineWidthPx(img.getAttribute('style'));
+    if (inlineWidth > 0 && inlineWidth <= DECORATIVE_IMAGE_MAX_PX) {
+      img.remove();
+      return;
+    }
     const dataSrc = img.getAttribute('data-src');
     if (dataSrc) {
       img.setAttribute('src', dataSrc);
@@ -340,33 +404,59 @@ function resolveLazyImages(doc: Document, baseUrl: string): void {
     'data-src', 'data-original', 'data-lazy-src', 'data-actualsrc',
     'data-url', 'data-echo', 'data-original-src', 'data-src-original',
   ];
+  // 占位图 URL 特征：懒加载库普遍用 poster/loading/blank 等命名的灰底文件占位
+  //（例如 https://static.example.com/template/img/poster.png）。
+  // 这类 src 是合法 http URL，单靠 data: URI 判定识别不出，会导致真图永不提升。
+  const PLACEHOLDER_URL =
+    /\/(poster|placeholder|loading|grey|gray|blank|spacer|pixel)(?:[-_.a-z0-9]*)?\.(png|jpe?g|gif|webp|svg)$/i;
   doc.querySelectorAll('img').forEach((img) => {
+    // onerror 属性是脚本代码或误写成 URL 的坏属性，一律移除；
+    // contenteditable 是编辑器私有属性，同样与正文无关
+    img.removeAttribute('onerror');
+    img.removeAttribute('contenteditable');
     const cur = img.getAttribute('src') || '';
-    // 已有真实 src 就跳过；1x1 占位 GIF / SVG / data:image 占位则继续找真图
+    // 已有真实 src 就跳过；1x1 占位 GIF / SVG / data:image 占位 / 占位图 URL 则继续找真图
     const isPlaceholder = !cur ||
       cur === 'about:blank' ||
       cur.startsWith('data:image/gif') ||
       cur.startsWith('data:image/svg+xml') ||
-      (cur.startsWith('data:image') && cur.length < 100);
+      (cur.startsWith('data:image') && cur.length < 100) ||
+      PLACEHOLDER_URL.test(cur);
     if (!isPlaceholder) return;
 
     for (const attr of LAZY_ATTRS) {
       const lazy = img.getAttribute(attr);
       if (!lazy || lazy === 'about:blank' || lazy.startsWith('data:image') && lazy.length < 100) continue;
+      // 阿里云 OSS 缩放参数剥掉，剪藏保存原图
+      const resolved = stripOssProcess(lazy);
       // 相对地址用页面 URL 补全为绝对地址
-      if (/^https?:\/\//i.test(lazy)) {
-        img.setAttribute('src', lazy);
+      if (/^https?:\/\//i.test(resolved)) {
+        img.setAttribute('src', resolved);
       } else {
         try {
-          img.setAttribute('src', new URL(lazy, baseUrl).href);
+          img.setAttribute('src', new URL(resolved, baseUrl).href);
         } catch {
-          img.setAttribute('src', lazy);
+          img.setAttribute('src', resolved);
         }
       }
       img.removeAttribute(attr);
       break;
     }
   });
+}
+
+/** 剥掉阿里云 OSS 图片处理参数（如 ?x-oss-process=style/w640），非 OSS URL 原样返回 */
+function stripOssProcess(url: string): string {
+  try {
+    const u = new URL(url);
+    if (u.searchParams.has('x-oss-process')) {
+      u.searchParams.delete('x-oss-process');
+      return u.toString();
+    }
+  } catch {
+    /* 非 URL 原样返回 */
+  }
+  return url;
 }
 
 /**
@@ -600,6 +690,56 @@ export function generateFrontMatter(
 }
 
 /**
+ * 来源 URL 规范化：查重比较用，写入笔记的仍是原始链接。
+ * 去首尾空白与引号、去 # 锚点、去 utm_* 追踪参数、去尾部斜杠。
+ */
+export function normalizeSourceUrl(raw: string): string {
+  let url = (raw || '').trim().replace(/^["']|["']$/g, '');
+  if (!url) return '';
+  const hash = url.indexOf('#');
+  if (hash >= 0) url = url.slice(0, hash);
+  try {
+    const u = new URL(url);
+    for (const key of [...u.searchParams.keys()]) {
+      if (/^utm_/i.test(key)) u.searchParams.delete(key);
+    }
+    u.hash = '';
+    return u.toString().replace(/\/+$/, '');
+  } catch {
+    return url.replace(/\/+$/, '');
+  }
+}
+
+/**
+ * 在保存路径下按 front matter 的 source 找已有剪藏笔记。
+ * 同一来源有多份旧副本时返回最近修改的那份。
+ */
+export async function findNoteBySource(
+  vault: Vault,
+  settings: WebClippersSettings,
+  sourceUrl: string
+): Promise<TFile | null> {
+  const target = normalizeSourceUrl(sourceUrl);
+  if (!target) return null;
+  const root = normalizePath(settings.savePath);
+  let best: TFile | null = null;
+  let bestMtime = -1;
+  for (const file of vault.getMarkdownFiles()) {
+    if (!file.path.startsWith(`${root}/`)) continue;
+    const content = await vault.cachedRead(file);
+    const m = content.match(/^source:\s*(.+?)\s*$/m);
+    if (!m) continue;
+    if (normalizeSourceUrl(m[1]) !== target) continue;
+    const mtime = file.stat?.mtime ?? 0;
+    if (mtime >= bestMtime) {
+      bestMtime = mtime;
+      best = file;
+    }
+  }
+  return best;
+}
+
+/**
  * 保存笔记到 Obsidian
  */
 export async function saveNote(
@@ -649,7 +789,7 @@ export async function clipWebPage(
   vault: Vault,
   settings: WebClippersSettings,
   onProgress?: (message: string) => void
-): Promise<TFile> {
+): Promise<{ file: TFile; updated: boolean }> {
   try {
     let html: string;
     // 小红书走独立提取器（SSR + INITIAL_STATE 解析），产出与 extractArticle 同形的结构
@@ -723,7 +863,14 @@ export async function clipWebPage(
     const markdown =
       prebuilt?.markdown != null ? prebuilt.markdown : htmlToMarkdown(cleanedContent, settings);
 
-    // 5. 生成完整内容
+    // 5. 配图本地化：通用网页（豆瓣等）的远程图会被 CDN 防盗链拒绝，下载到
+    // attachments 后回填本地路径；站点适配器已处理过的本地路径不是 http(s)，自动跳过
+    const finalMarkdown =
+      settings.downloadImages === false
+        ? markdown
+        : await localizeRemoteImages(markdown, sourceUrl, vault, settings, onProgress);
+
+    // 6. 生成完整内容
     const frontMatter = generateFrontMatter(
       article.title,
       sourceUrl,
@@ -732,16 +879,24 @@ export async function clipWebPage(
       article.byline
     );
     
-    const fullContent = frontMatter + markdown;
+    const fullContent = frontMatter + finalMarkdown;
 
-    // 6. 保存笔记
+    // 7. 保存笔记（查重：同一来源已剪藏过则整篇覆盖，路径不变；设置中可关闭）
     onProgress?.('正在保存笔记...');
+    if (settings.dedupeOverwrite !== false && settings.includeFrontMatter && settings.includeSourceUrl) {
+      const existing = await findNoteBySource(vault, settings, sourceUrl);
+      if (existing) {
+        await vault.modify(existing, fullContent);
+        return { file: existing, updated: true };
+      }
+    }
+
     const fileName = generateFileName(article.title, settings.fileNameTemplate);
     const filePath = `${settings.savePath}/${fileName}`;
     
     const file = await saveNote(vault, filePath, fullContent);
 
-    return file;
+    return { file, updated: false };
   } catch (error) {
     throw error;
   }

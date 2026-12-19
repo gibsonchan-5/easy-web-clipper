@@ -22,6 +22,10 @@ export interface WebClippersSettings {
 	youtubeTranslateTarget: string;
 	/** B站登录凭据（可选）：字幕接口需要登录态，留空则只剪嵌入播放器与简介 */
 	bilibiliSessdata: string;
+	/** 通用网页：把正文远程图片下载到 attachments（规避豆瓣等 CDN 的 Referer 防盗链） */
+	downloadImages: boolean;
+	/** 查重覆盖：同一来源链接重复剪藏时整篇覆盖已有笔记（关闭则每次新建，重名加时间戳；默认开） */
+	dedupeOverwrite: boolean;
 }
 
 export const DEFAULT_SETTINGS: WebClippersSettings = {
@@ -36,6 +40,8 @@ export const DEFAULT_SETTINGS: WebClippersSettings = {
 	youtubeTranslate: false,
 	youtubeTranslateTarget: 'zh-Hans',
 	bilibiliSessdata: '',
+	downloadImages: true,
+	dedupeOverwrite: true,
 };
 
 /** 布局记录版本：规则变更（如改为只记宽度）时 +1，旧记录自动作废 */

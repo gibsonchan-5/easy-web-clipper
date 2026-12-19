@@ -4,12 +4,40 @@ import {
 	MODAL_MIN_WIDTH, MODAL_DEFAULT_WIDTH, MODAL_VIEWPORT_MARGIN, MODAL_RECT_VERSION,
 } from './settings';
 import { clipWebPage, extractUrl } from './clipper';
+import { stageProgress } from './progress';
 
 export default class WebClippersPlugin extends Plugin {
 	settings: WebClippersSettings;
 
+	/** 后台剪藏槽位（同一时间只允许一个，第二个接管请求会被提示等待） */
+	backgroundActive: boolean = false;
+	private statusBarEl: HTMLElement | null = null;
+
+	tryAcquireBackgroundSlot(): boolean {
+		if (this.backgroundActive) return false;
+		this.backgroundActive = true;
+		return true;
+	}
+
+	updateBackgroundStatus(message: string) {
+		if (!this.statusBarEl) return;
+		this.statusBarEl.setText(message);
+		this.statusBarEl.show();
+	}
+
+	releaseBackgroundSlot() {
+		this.backgroundActive = false;
+		if (this.statusBarEl) {
+			this.statusBarEl.hide();
+			this.statusBarEl.empty();
+		}
+	}
+
 	async onload() {
 		await this.loadSettings();
+
+		this.statusBarEl = this.addStatusBarItem();
+		this.statusBarEl.hide();
 
 		this.addRibbonIcon('scissors', '网页剪藏', () => {
 			new WebClipperModal(this.app, this).open();
@@ -44,14 +72,19 @@ export default class WebClippersPlugin extends Plugin {
 		this.addSettingTab(new WebClippersSettingTab(this.app, this));
 	}
 
+	onunload() {
+		this.statusBarEl?.remove();
+		this.statusBarEl = null;
+	}
+
 	async performClip(url: string) {
 		const notice = new Notice('正在剪藏...', 0);
 		try {
-			const file = await clipWebPage(url, this.vault, this.settings, (msg) => {
+			const { file, updated } = await clipWebPage(url, this.vault, this.settings, (msg) => {
 				notice.setMessage(msg);
 			});
 			notice.hide();
-			new Notice('已剪藏：' + file.basename);
+			new Notice((updated ? '已更新：' : '已剪藏：') + file.basename);
 			if (this.settings.openAfterClip) {
 				this.app.workspace.openLinkText(file.path, '', true);
 			}
@@ -91,6 +124,16 @@ class WebClipperModal extends Modal {
 	settings: WebClippersSettings;
 	url: string = '';
 	isProcessing: boolean = false;
+
+	/** 已移交后台：窗口关闭后进度改走状态栏，DOM 引用不再使用 */
+	private detached = false;
+	/** 是否持有后台状态栏槽位（未持有时完成后只提示不占状态栏） */
+	private ownsStatusSlot = false;
+	private lastMessage = '';
+	private lastProgress = 0;
+	private progressEl: HTMLElement | null = null;
+	private progressFill: HTMLElement | null = null;
+	private progressText: HTMLElement | null = null;
 
 	private handleWindowResize = () => this.clampIntoViewport();
 	private handleGeometries: Array<{ handle: HTMLElement; dir: 'w' | 'e' }> = [];
@@ -142,7 +185,12 @@ class WebClipperModal extends Modal {
 
 	onClose() {
 		window.removeEventListener('resize', this.handleWindowResize);
+		// 剪藏进行中直接关窗（右上角 X / Esc）= 自动移交后台，不中断任务
+		if (this.isProcessing) this.detachToBackground();
 		this.contentEl.empty();
+		this.progressEl = null;
+		this.progressFill = null;
+		this.progressText = null;
 	}
 
 	// ---------- 内容 ----------
@@ -184,13 +232,59 @@ class WebClipperModal extends Modal {
 
 		// 底部按钮（窄窗口时自动换行，不会被截断）
 		// 主按钮复用 Obsidian 内置的 .mod-cta 样式，避免硬编码颜色
+		// 剪藏进行中（contentEl 挂 is-clipping）时取消/剪藏隐藏、后台按钮出现
 		const actions = contentEl.createDiv({ cls: 'ewc-actions' });
 
-		const cancelBtn = actions.createEl('button', { cls: 'ewc-btn', text: '取消' });
+		const cancelBtn = actions.createEl('button', { cls: 'ewc-btn ewc-btn-cancel', text: '取消' });
 		cancelBtn.addEventListener('click', () => this.close());
 
-		const clipBtn = actions.createEl('button', { cls: 'ewc-btn mod-cta', text: '剪藏' });
+		const clipBtn = actions.createEl('button', { cls: 'ewc-btn mod-cta ewc-btn-clip', text: '剪藏' });
 		clipBtn.addEventListener('click', () => this.doClip());
+
+		const bgBtn = actions.createEl('button', { cls: 'ewc-btn ewc-btn-bg', text: '后台' });
+		bgBtn.addEventListener('click', () => {
+			this.detachToBackground();
+			this.close();
+		});
+
+		// 进度区：细进度条 + 阶段文字（默认隐藏，is-clipping 时显示，样式见 styles.css）
+		this.progressEl = contentEl.createDiv({ cls: 'ewc-progress' });
+		const track = this.progressEl.createDiv({ cls: 'ewc-progress-track' });
+		this.progressFill = track.createDiv({ cls: 'ewc-progress-fill' });
+		this.progressText = this.progressEl.createDiv({ cls: 'ewc-progress-text' });
+	}
+
+	// ---------- 进度 ----------
+
+	/** 阶段文字 → 窗口进度条 / 状态栏（requestUrl 无法流式，按阶段加权映射） */
+	private handleProgress(message: string) {
+		this.lastMessage = message;
+		if (this.detached) {
+			if (this.ownsStatusSlot) this.plugin.updateBackgroundStatus(message);
+			return;
+		}
+		if (!this.progressEl || !this.progressText) return;
+		this.progressText.setText(message);
+		const value = stageProgress(message);
+		if (typeof value === 'number') {
+			this.progressEl.removeClass('ewc-progress-pulse');
+			this.lastProgress = Math.max(this.lastProgress, value);
+			if (this.progressFill) this.progressFill.style.width = (this.lastProgress * 100).toFixed(1) + '%';
+		} else if (value === 'pulse') {
+			this.progressEl.addClass('ewc-progress-pulse');
+		}
+	}
+
+	/** 移交后台：窗口可关，任务继续；槽位被占时降级为"完成后直接弹笔记" */
+	private detachToBackground() {
+		if (!this.isProcessing || this.detached) return;
+		this.detached = true;
+		this.ownsStatusSlot = this.plugin.tryAcquireBackgroundSlot();
+		if (this.ownsStatusSlot) {
+			this.plugin.updateBackgroundStatus(this.lastMessage || '正在剪藏...');
+		} else {
+			new Notice('已有后台剪藏进行中，本次将在完成后直接提示并打开笔记');
+		}
 	}
 
 	// ---------- 布局：位置 / 宽度 ----------
@@ -388,16 +482,41 @@ class WebClipperModal extends Modal {
 		if (!url.startsWith('http://') && !url.startsWith('https://')) { new Notice('请输入有效的 URL'); return; }
 
 		this.isProcessing = true;
+		this.detached = false;
+		this.ownsStatusSlot = false;
+		this.lastMessage = '';
+		this.lastProgress = 0;
+		this.contentEl.addClass('is-clipping');
 		try {
-			const file = await clipWebPage(url, this.app.vault, this.settings, () => { });
-			this.close();
-			new Notice('已剪藏：' + file.basename);
-			if (this.settings.openAfterClip) {
+			const { file, updated } = await clipWebPage(
+				url,
+				this.app.vault,
+				this.settings,
+				(msg) => this.handleProgress(msg)
+			);
+			const doneText = (updated ? '已更新：' : '已剪藏：') + file.basename;
+			this.isProcessing = false;
+			if (this.detached) {
+				// 后台完成：无视 openAfterClip，始终自动弹出笔记
+				if (this.ownsStatusSlot) this.plugin.releaseBackgroundSlot();
+				new Notice(doneText);
 				this.app.workspace.openLinkText(file.path, '', true);
+			} else {
+				this.close();
+				new Notice(doneText);
+				if (this.settings.openAfterClip) {
+					this.app.workspace.openLinkText(file.path, '', true);
+				}
 			}
 		} catch (e) {
-			new Notice('剪藏失败：' + (e as Error).message);
 			this.isProcessing = false;
+			if (this.detached) {
+				if (this.ownsStatusSlot) this.plugin.releaseBackgroundSlot();
+				new Notice('剪藏失败：' + (e as Error).message);
+			} else {
+				this.contentEl.removeClass('is-clipping', 'ewc-progress-pulse');
+				new Notice('剪藏失败：' + (e as Error).message);
+			}
 		}
 	}
 }
@@ -487,6 +606,18 @@ class WebClippersSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
+			.setName('查重覆盖')
+			.setDesc('同一来源链接重复剪藏时整篇覆盖已有笔记，不生成时间戳副本（默认开）；关闭则每次新建。需同时开启「包含 Front Matter」和「包含来源链接」')
+			.addToggle((toggle) =>
+				toggle
+					.setValue(this.plugin.settings.dedupeOverwrite !== false)
+					.onChange(async (value) => {
+						this.plugin.settings.dedupeOverwrite = value;
+						await this.plugin.saveSettings();
+					})
+			);
+
+		new Setting(containerEl)
 			.setName('包含剪藏日期')
 			.setDesc('在 Front Matter 中记录剪藏时间')
 			.addToggle((toggle) =>
@@ -506,6 +637,18 @@ class WebClippersSettingTab extends PluginSettingTab {
 					.setValue(this.plugin.settings.openAfterClip)
 					.onChange(async (value) => {
 						this.plugin.settings.openAfterClip = value;
+						await this.plugin.saveSettings();
+					})
+			);
+
+		new Setting(containerEl)
+			.setName('下载网页图片到本地')
+			.setDesc('把正文远程图片保存到 attachments 文件夹，可解决豆瓣、微博等站点的防盗链；关闭则保留原始链接')
+			.addToggle((toggle) =>
+				toggle
+					.setValue(this.plugin.settings.downloadImages)
+					.onChange(async (value) => {
+						this.plugin.settings.downloadImages = value;
 						await this.plugin.saveSettings();
 					})
 			);

@@ -1,0 +1,5 @@
+# leak-scanner 白名单：每行一条正则，命中文件路径即整文件跳过（本仓库约定）
+# main.js 为 esbuild 产物，其明文内容已由 src/*.ts 在提交前逐文件扫描；
+# 产物命中项均为源码公开常量的压缩副本（如 YouTube InnerTube 网页端公共 key
+# AIzaSy…，随 youtube.ts 一并构建进包，非凭据）。真实隐私风险以源码扫描为准。
+(^|/)main\.js$

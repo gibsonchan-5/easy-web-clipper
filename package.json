@@ -1,19 +1,31 @@
 {
   "name": "easy-web-clipper",
-  "version": "1.4.0",
+  "version": "1.6.0",
   "description": "Clip web pages to clean Markdown notes with one click",
   "main": "main.js",
   "scripts": {
     "dev": "node esbuild.config.mjs",
-    "build": "node esbuild.config.mjs production"
+    "build": "node esbuild.config.mjs production",
+    "test:clipper": "node_modules/.bin/esbuild test/clipper-image.test.ts --bundle --platform=node --format=esm --target=esnext --outfile=test/clipper-image.test.mjs --alias:obsidian=./test/obsidian-mock.ts && node test/clipper-image.test.mjs",
+    "test:images": "node_modules/.bin/esbuild test/image-localizer.test.ts --bundle --platform=node --format=esm --target=esnext --outfile=test/image-localizer.test.mjs --alias:obsidian=./test/obsidian-mock.ts && node test/image-localizer.test.mjs",
+    "test:clip": "node_modules/.bin/esbuild test/clip-integration.test.ts --bundle --platform=node --format=esm --target=esnext --outfile=test/clip-integration.test.mjs --alias:obsidian=./test/obsidian-mock.ts && node test/clip-integration.test.mjs",
+    "test:dedupe": "node_modules/.bin/esbuild test/clip-dedupe.test.ts --bundle --platform=node --format=esm --target=esnext --outfile=test/clip-dedupe.test.mjs --alias:obsidian=./test/obsidian-mock.ts && node test/clip-dedupe.test.mjs",
+    "test:progress": "node_modules/.bin/esbuild test/progress.test.ts --bundle --platform=node --format=esm --target=esnext --outfile=test/progress.test.mjs && node test/progress.test.mjs",
+    "test": "npm run test:clipper && npm run test:images && npm run test:clip && npm run test:dedupe && npm run test:progress"
   },
-  "keywords": ["obsidian", "web-clipper", "readability", "markdown"],
+  "keywords": [
+    "obsidian",
+    "web-clipper",
+    "readability",
+    "markdown"
+  ],
   "author": "",
   "license": "MIT",
   "devDependencies": {
     "@types/node": "^22.0.0",
     "@types/turndown": "^5.0.5",
     "esbuild": "^0.24.0",
+    "linkedom": "^0.18.15",
     "obsidian": "^1.7.2",
     "typescript": "^5.6.0"
   },
