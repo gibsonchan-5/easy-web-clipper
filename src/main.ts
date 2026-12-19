@@ -643,7 +643,7 @@ class WebClippersSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('下载网页图片到本地')
-			.setDesc('把正文远程图片保存到 attachments 文件夹，可解决豆瓣、微博等站点的防盗链；关闭则保留原始链接')
+			.setDesc('剪藏时把正文中的远程图片下载到 attachments 文件夹；关闭则保留原始图片链接')
 			.addToggle((toggle) =>
 				toggle
 					.setValue(this.plugin.settings.downloadImages)
